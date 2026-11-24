@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="light dark">
 <title>Caldera de Biomasa</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23e8590c'/%3E%3Cpath d='M32 9c2 10 15 16 15 30a15 15 0 0 1-30 0c0-7 4-11 7-15 1 4 3 6 5 7-1-8 0-14 3-22z' fill='%23fff'/%3E%3Cpath d='M32 36c1 5 7 7 7 13a7 7 0 0 1-14 0c0-4 3-6 4-9 1 2 2 3 3 3z' fill='%23e8590c'/%3E%3C/svg%3E">
 <style>
 :root {
     --bg: #f3f4f7; --card: #ffffff; --card2: #f6f7fb; --line: #e4e6ee;
@@ -67,6 +68,7 @@ main { max-width: 980px; margin: 0 auto; padding: 16px; }
 .tile .lbl { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .tile .val { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .tile .val small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 2px; }
+.tile .mm { font-size: 11px; color: var(--muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
 .tile .val.err { color: var(--err); font-size: 17px; }
 .tile.hero .val { font-size: 32px; }
 .tile.hot { background: var(--accent-soft); }
@@ -469,6 +471,7 @@ table.dt td { padding: 7px 8px; border-bottom: 1px solid var(--line); }
             <button type="button" class="btn grey sm" onclick="sysClear()">Borrar</button></div>
         <div class="chart-wrap" id="sys-wrap"><canvas id="sys-chart"></canvas></div>
         <div class="cap" id="sys-cap"></div>
+        <div id="sys-min" class="mono" style="font-size:12px;margin-top:8px"></div>
         <div id="sys-events" class="mono" style="font-size:12px;margin-top:8px"></div>
     </div>
 
@@ -772,6 +775,21 @@ function mergeTier(oldPart, d, k) {
     const n = series[Object.keys(series)[0]].length;
     return { channels: d.channels, [k]: Object.assign({}, t, { series, n, full: true }) };
 }
+// min / mean / max of the last 60 s (from the 1 s tier) shown under each temperature tile
+const MINUTE_TILES = { 'h-supply': 'boiler_supply', 'h-burn': 'burning',
+    't-boiler-supply': 'boiler_supply', 't-boiler-return': 'boiler_return', 't-boiler-iron': 'boiler_iron',
+    't-floor-supply': 'floor_supply', 't-floor-return': 'floor_return', 't-mix-supply': 'mix_supply',
+    't-ambient-low': 'ambient_low', 't-ambient-high': 'ambient_high' };
+function updateMinuteStats() {
+    if (!HIST) return;
+    for (const id in MINUTE_TILES) {
+        const val = document.getElementById(id); if (!val) continue;
+        let mm = val.parentElement.querySelector('.mm');
+        if (!mm) { mm = document.createElement('div'); mm.className = 'mm'; val.parentElement.appendChild(mm); }
+        const v = (HIST.pts[MINUTE_TILES[id]] || []).filter(p => p.age <= 60 && p.v != null).map(p => p.v);
+        mm.textContent = v.length ? 'mín ' + Math.min(...v).toFixed(1) + ' · media ' + (v.reduce((a, b) => a + b, 0) / v.length).toFixed(1) + ' · máx ' + Math.max(...v).toFixed(1) + ' (1 min)' : '';
+    }
+}
 let historyLoading = false;
 async function loadHistory(which) {
     if (historyLoading) return;
@@ -785,7 +803,7 @@ async function loadHistory(which) {
                 if (!d.error) histParts[k] = mergeTier(histParts[k], d, k);
             } catch (e) {}
         }
-        if (Object.keys(histParts).length) { HIST = buildHist(histParts); redrawCharts(); }
+        if (Object.keys(histParts).length) { HIST = buildHist(histParts); updateMinuteStats(); redrawCharts(); }
     } finally { historyLoading = false; }
 }
 
@@ -1020,9 +1038,24 @@ function sysFlush() {
     const cut = Date.now() - SYS_KEEP_MS; while (SYSH.length && SYSH[0][0] < cut) SYSH.shift();
     sysCache = null; sysChart.draw();
 }
+// Last-minute min / mean / p99 / max, computed ON THE BOARD (/api/stats1m): the browser only displays it
+let sysMinAt = 0;
+async function sysMinuteStats() {
+    const now = Date.now(); if (now - sysMinAt < 10000) return; sysMinAt = now;
+    const el = $('sys-min'); if (!el) return;
+    try {
+        const d = await (await fetch('/api/stats1m')).json();
+        const kb = v => (v / 1024).toFixed(1), ms = v => (v / 1000).toFixed(v < 10000 ? 2 : 1);
+        el.innerHTML = '<div style="color:var(--muted)">Último minuto en la placa (' + d.seconds + ' s)</div>' +
+            '<div>RAM libre: mín ' + kb(d.heap_free.min) + ' · media ' + kb(d.heap_free.mean) + ' · máx ' + kb(d.heap_free.max) + ' KB</div>' +
+            '<div>Bloque mayor: mín ' + kb(d.heap_block.min) + ' · media ' + kb(d.heap_block.mean) + ' · máx ' + kb(d.heap_block.max) + ' KB</div>' +
+            '<div>Ciclo loop: mín ' + ms(d.loop_us.min) + ' · media ' + ms(d.loop_us.mean) + ' · p99 ' + ms(d.loop_us.p99) + ' · máx ' + ms(d.loop_us.max) + ' ms</div>';
+    } catch (e) {}
+}
 function sysSample(d) {
     if (d.heap_free == null) return;
     const now = Date.now();
+    sysMinuteStats();
     if (sysPrevUp != null && d.uptime_s < sysPrevUp - 2) sysEvent('Reinicio de la placa: ' + (d.reset_reason || '?'));
     else if (sysPrevBoot != null && d.boot_count > sysPrevBoot) sysEvent('Reinicio de la placa: ' + (d.reset_reason || '?'));
     sysPrevUp = d.uptime_s; sysPrevBoot = d.boot_count;

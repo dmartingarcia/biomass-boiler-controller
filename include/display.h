@@ -8,9 +8,9 @@
 #include "config.h"
 
 #ifdef OLED_TYPE_SH1106
-  #define _U8G2_TYPE U8G2_SH1106_128X64_NONAME_F_HW_I2C
+  #define _U8G2_TYPE U8G2_SH1106_128X64_NONAME_F_SW_I2C
 #else
-  #define _U8G2_TYPE U8G2_SSD1306_128X64_NONAME_F_HW_I2C
+  #define _U8G2_TYPE U8G2_SSD1306_128X64_NONAME_F_SW_I2C
 #endif
 
 // OLED over the hardware I2C peripheral (Wire) on custom SDA/SCL pins (ESP32 routes it through the
@@ -23,14 +23,13 @@ public:
         SCREEN_NETWORK_INFO
     };
 
-    Display() : u8g2(U8G2_R0, U8X8_PIN_NONE, OLED_SCL, OLED_SDA), available(false) {
+    Display() : u8g2(U8G2_R0, OLED_SCL, OLED_SDA, U8X8_PIN_NONE), available(false) {
         currentScreen = SCREEN_MAIN;
         cyclesOnScreen = 0;
         screenToggleCycles = 3;
     }
 
     void begin() {
-        u8g2.setBusClock(400000);   // SSD1306/SH1106 handle 400 kHz: a full 1 KB frame takes ~25 ms
         available = u8g2.begin();
         if (!available) return;
 
@@ -75,7 +74,7 @@ public:
             showMainScreen(boilerSupplyTemp, floorSupplyTemp, burningTemp, ambientLowTemp,
                            boilerPump, heatingPump, fans, targetBurningTemp, airIntakePosition);
         else
-            showNetworkInfo();
+            drawNetworkInfo();
         u8g2.sendBuffer();
     }
 
@@ -106,6 +105,13 @@ public:
     void showNetworkInfo() {
         if (!available) return;
         u8g2.clearBuffer();
+        drawNetworkInfo();
+        u8g2.sendBuffer();
+    }
+
+private:
+    // Draws the network screen into the buffer (no clear, no send)
+    void drawNetworkInfo() {
         u8g2.setFont(u8g2_font_7x13_tf);
         u8g2.drawStr(0, 0, "Network Info");
         u8g2.drawLine(0, 13, 128, 13);
@@ -133,10 +139,8 @@ public:
             u8g2.drawStr(0, 26, "WiFi: Connecting...");
             u8g2.drawStr(0, 46, "Standalone mode");
         }
-        u8g2.sendBuffer();
     }
 
-private:
     void showMainScreen(float boilerSupplyTemp, float floorSupplyTemp, float burningTemp, float ambientLowTemp,
                         bool boilerPump, bool heatingPump, bool fans, float targetBurningTemp, int airIntakePosition) {
         u8g2.setFont(u8g2_font_7x13_tf);

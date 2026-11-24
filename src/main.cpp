@@ -637,6 +637,66 @@ static uint32_t lsMax[LS_COUNT] = {0}, lsPub[LS_COUNT] = {0};
 static uint32_t lsT = 0;
 static inline void lsLap(int i) { uint32_t n = micros(); if (n - lsT > lsMax[i]) lsMax[i] = n - lsT; lsT = n; }
 
+// ── Last-minute stats (60 × 1 s slots) for heap and loop cycle time, served by /api/stats1m ──
+// Loop cycle: histogram of every cycle duration per slot, so p99 is real (bucket upper edge).
+// Heap: free heap and largest free block sampled once per slot (min / mean / max).
+#define MM_SLOTS 60
+#define MM_NB    14
+static const uint32_t MM_EDGES[MM_NB - 1] = { 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000 };
+static uint16_t mmHist[MM_SLOTS][MM_NB];
+static uint32_t mmSlotMin[MM_SLOTS], mmSlotMax[MM_SLOTS], mmSlotSum[MM_SLOTS], mmSlotN[MM_SLOTS];
+static uint32_t mmHeapS[MM_SLOTS], mmBlkS[MM_SLOTS];
+static uint8_t  mmIdx = 0, mmFilled = 0;
+static unsigned long mmT = 0;
+struct MmSnap { uint32_t hMn, hAvg, hMx, bMn, bAvg, bMx, lMn, lAvg, lP99, lMx, secs; };
+static MmSnap mmSnap = {};
+
+static void mmNewSlot() {
+    mmSlotMin[mmIdx] = UINT32_MAX; mmSlotMax[mmIdx] = 0; mmSlotSum[mmIdx] = 0; mmSlotN[mmIdx] = 0;
+    memset(mmHist[mmIdx], 0, sizeof(mmHist[mmIdx]));
+}
+static inline void mmCycle(uint32_t dt) {
+    int i = mmIdx;
+    if (dt < mmSlotMin[i]) mmSlotMin[i] = dt;
+    if (dt > mmSlotMax[i]) mmSlotMax[i] = dt;
+    mmSlotSum[i] += dt; mmSlotN[i]++;
+    int b = 0; while (b < MM_NB - 1 && dt >= MM_EDGES[b]) b++;
+    if (mmHist[i][b] < 65535) mmHist[i][b]++;
+}
+// Called once per second from loop(): close the current slot, publish the stats, open the next one
+static void mmTick() {
+    mmHeapS[mmIdx] = ESP.getFreeHeap();
+    mmBlkS[mmIdx]  = ESP.getMaxAllocHeap();
+    if (mmFilled < MM_SLOTS) mmFilled++;
+    MmSnap o = {};
+    o.hMn = o.bMn = o.lMn = UINT32_MAX;
+    uint64_t hSum = 0, bSum = 0, lSum = 0; uint32_t lN = 0; uint32_t tot[MM_NB] = {0};
+    for (int i = 0; i < mmFilled; i++) {
+        hSum += mmHeapS[i]; bSum += mmBlkS[i];
+        if (mmHeapS[i] < o.hMn) o.hMn = mmHeapS[i];
+        if (mmHeapS[i] > o.hMx) o.hMx = mmHeapS[i];
+        if (mmBlkS[i] < o.bMn) o.bMn = mmBlkS[i];
+        if (mmBlkS[i] > o.bMx) o.bMx = mmBlkS[i];
+        if (mmSlotN[i]) {
+            if (mmSlotMin[i] < o.lMn) o.lMn = mmSlotMin[i];
+            if (mmSlotMax[i] > o.lMx) o.lMx = mmSlotMax[i];
+            lSum += mmSlotSum[i]; lN += mmSlotN[i];
+            for (int b = 0; b < MM_NB; b++) tot[b] += mmHist[i][b];
+        }
+    }
+    o.hAvg = hSum / mmFilled; o.bAvg = bSum / mmFilled;
+    if (lN) {
+        o.lAvg = lSum / lN;
+        uint32_t target = (lN * 99 + 99) / 100, cum = 0;   // ceil(0.99 * N)
+        int b = 0; for (; b < MM_NB - 1; b++) { cum += tot[b]; if (cum >= target) break; }
+        o.lP99 = (b < MM_NB - 1) ? min(MM_EDGES[b], o.lMx) : o.lMx;
+    } else o.lMn = 0;
+    o.secs = mmFilled;
+    mmSnap = o;
+    mmIdx = (mmIdx + 1) % MM_SLOTS;
+    mmNewSlot();
+}
+
 void setup() {
     // Start serial communication
     Serial.begin(115200);
@@ -1771,6 +1831,23 @@ void setup() {
         request->send(response);
     });
 
+    // GET /api/stats1m — min / mean / p99 / max of the last minute (kept on the board, no browser needed)
+    // heap in bytes, loop cycle in µs (p99 = upper edge of the histogram bucket, capped at max)
+    webServer.on("/api/stats1m", HTTP_GET, [](AsyncWebServerRequest *request) {
+        MmSnap m = mmSnap;
+        char b[400];
+        snprintf(b, sizeof(b),
+            "{\"seconds\":%lu,"
+            "\"heap_free\":{\"min\":%lu,\"mean\":%lu,\"max\":%lu},"
+            "\"heap_block\":{\"min\":%lu,\"mean\":%lu,\"max\":%lu},"
+            "\"loop_us\":{\"min\":%lu,\"mean\":%lu,\"p99\":%lu,\"max\":%lu}}",
+            (unsigned long)m.secs,
+            (unsigned long)m.hMn, (unsigned long)m.hAvg, (unsigned long)m.hMx,
+            (unsigned long)m.bMn, (unsigned long)m.bAvg, (unsigned long)m.bMx,
+            (unsigned long)m.lMn, (unsigned long)m.lAvg, (unsigned long)m.lP99, (unsigned long)m.lMx);
+        request->send(200, "application/json", b);
+    });
+
     // GET /api/history?tier=ultra|fine|mid|coarse — one tier of the temperature history
     // (format in history.h). Rendered into a fixed buffer and sent from there: building a
     // 20–30 KB body through AsyncResponseStream would re-allocate on every write.
@@ -1904,8 +1981,8 @@ void setup() {
             }
         }
 
-        // The scan took the pins as plain GPIO: hand them back to the I2C peripheral the display uses
-        Wire.end(); Wire.begin(sda, scl);
+        // Leave pins as idle-high outputs so U8g2 can retake them normally
+        digitalWrite(sda, HIGH); digitalWrite(scl, HIGH);
 
         doc["count"]   = (int)found.size();
         doc["sda_pin"] = sda;
@@ -1959,7 +2036,9 @@ void loop() {
     esp_task_wdt_reset();
     {
         uint32_t nowUs = micros();
-        if (lpLastUs) { uint32_t dt = nowUs - lpLastUs; lpSumUs += dt; lpN++; if (dt > lpMaxUs) lpMaxUs = dt; }
+        if (lpLastUs) { uint32_t dt = nowUs - lpLastUs; lpSumUs += dt; lpN++; if (dt > lpMaxUs) lpMaxUs = dt; mmCycle(dt); }
+        if (!mmT) { mmT = millis(); mmNewSlot(); }
+        else if (millis() - mmT >= 1000) { mmT += 1000; mmTick(); }
         lpLastUs = nowUs;
         if (millis() - lpWindowStart >= 2000) {
             loopAvgUs = lpN ? lpSumUs / lpN : 0; loopMaxUs = lpMaxUs;
