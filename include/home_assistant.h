@@ -7,8 +7,8 @@
 #include <ArduinoJson.h>
 #include "config.h"
 
-// Progressive backoff on failed MQTT connects: 30s → 60s → 5min → 30min → 1h
-static const unsigned long MQTT_BACKOFF_MS[] = { 30000UL, 60000UL, 300000UL, 1800000UL, 3600000UL };
+// Progressive backoff on failed MQTT connects: 15s → 30s → 60s → 2min → 5min (capped)
+static const unsigned long MQTT_BACKOFF_MS[] = { 15000UL, 30000UL, 60000UL, 120000UL, 300000UL };
 static const uint8_t MQTT_BACKOFF_STEPS = 5;
 
 class HomeAssistant {

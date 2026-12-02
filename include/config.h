@@ -75,7 +75,8 @@
 // what enables the PID; it is not what the PID regulates.
 #define DEFAULT_PID_SOURCE             0
 
-#define LOG_BUFFER_SIZE                100
+#define LOG_BUFFER_SIZE                60      // entries
+#define LOG_ENTRY_LEN                  80      // chars per entry (timestamp included), longer lines are cut
 
 // Network
 #define HOSTNAME                       "lumber-boiler"

@@ -328,7 +328,7 @@ void runSelfTest() {
     selfTest.uptimeSec = millis() / 1000;
     selfTest.durationMs = millis() - startedAt;
 
-    logBuffer.log(String("Self-test done: thermocouple ") + (selfTest.tcOk ? "OK" : "ERROR") +
+    logBuffer.log(String("Self-test: thermocouple ") + (selfTest.tcOk ? "OK" : "ERROR") +
                   ", Dallas " + String(selfTest.dallasValid) + "/" + String(n));
     selfTest.running = false;
     selfTest.done    = true;
@@ -400,7 +400,7 @@ void handleCriticalTemperature() {
     airIntake.setPosition(0);
 
     if (!killSwitchActive) {
-        logBuffer.log("ALERT! Critical water temperature: " + String(boilerSupplyTemp) + "°C - Emergency mode activated");
+        logBuffer.log("ALERT: critical water temp " + String(boilerSupplyTemp) + "C - emergency");
         killSwitchActive = true;
     }
 }
@@ -414,7 +414,7 @@ void fillRuleVars(bool burning) {
 
 void handleNormalOperation(bool isBurning) {
     if (killSwitchActive) {
-        logBuffer.log("Water temperature normalized: " + String(boilerSupplyTemp) + "°C - Normal mode restored");
+        logBuffer.log("Water temp normal: " + String(boilerSupplyTemp) + "C - normal mode");
         killSwitchActive = false;
     }
 
@@ -776,7 +776,7 @@ void setup() {
     if (display.isAvailable()) {
         logBuffer.log("Display initialized");
     } else {
-        logBuffer.log("WARNING: Display not found — check wiring, type (SSD1306/SH1106) and I2C address");
+        logBuffer.log("WARNING: display not found - check wiring/addr");
     }
 
     // Set up WiFi connection callbacks
@@ -932,9 +932,9 @@ void setup() {
                             // Start new auto-tuning (needs combustion, automatic mode, no alarms:
                             // the PID — and so the tuning — only runs in that situation)
                             if (!isBurning || manualMode || killSwitchActive || waterSensorFault) {
-                                logBuffer.log("PID auto-tuning refused: needs combustion, automatic mode and no alarms");
+                                logBuffer.log("Autotune refused: needs combustion, auto mode, no alarms");
                             } else if (airIntake.startAutoTune()) {
-                                logBuffer.log("Starting PID auto-tuning. This may take several minutes...");
+                                logBuffer.log("PID auto-tuning started (takes minutes)");
                             } else {
                                 logBuffer.log("Could not start PID auto-tuning");
                             }
@@ -1702,7 +1702,7 @@ void setup() {
                 otherRelay.resetDebounce();
                 airIntake.resumeFromCurrent();
                 lastSensorRead = 0;   // re-evaluate automatic logic on the next loop pass
-                logBuffer.log("Manual mode OFF — automatic control restored");
+                logBuffer.log("Manual mode OFF - automatic control restored");
             }
 
             request->send(200, "application/json",
@@ -1758,9 +1758,8 @@ void setup() {
                 bool saved = relayConfig.assign(role, ch);
                 applyRelayMapping(true);
                 logBuffer.log(String("Relay map: ") + RelayConfig::roleLabel(role) + " -> canal " + String(ch + 1) +
-                              " (GPIO " + String(RELAY_CHANNEL_PINS[ch]) + ")" +
-                              (swapped >= 0 ? String(", intercambiado con ") + RelayConfig::roleLabel(swapped) : String("")) +
-                              (saved ? "" : " [no se pudo guardar]"));
+                              (swapped >= 0 ? String(", swap ") + RelayConfig::roleLabel(swapped) : String("")) +
+                              (saved ? "" : " [no guardado]"));
             }
             request->send(200, "application/json", "{\"success\":true}");
         }
@@ -2109,8 +2108,8 @@ void loop() {
         bool fault = waterFaultSecs >= WATER_SENSOR_FAULT_SECS;
         if (fault != waterSensorFault) {
             waterSensorFault = fault;
-            logBuffer.log(fault ? "ALERT: boiler supply sensor has no reading — safe mode (pumps ON while hot, air closed)"
-                                : "Boiler supply sensor recovered — normal control restored");
+            logBuffer.log(fault ? "ALERT: boiler supply sensor lost - safe mode"
+                                : "Boiler supply sensor recovered - normal");
             if (!fault) airIntake.resumeFromCurrent();
         }
 
@@ -2118,14 +2117,14 @@ void loop() {
         if (isBoilerWaterCritical) {
             if (manualMode) {
                 manualMode = false;
-                logBuffer.log("Manual mode cancelled — critical temperature override");
+                logBuffer.log("Manual mode cancelled - critical temp override");
             }
             handleCriticalTemperature();
         } else if (manualMode) {
             // Critical condition cleared while the user is in manual mode
             if (killSwitchActive) {
                 killSwitchActive = false;
-                logBuffer.log("Water temperature normalized — manual mode still active");
+                logBuffer.log("Water temp normal - manual mode still active");
             }
         } else if (waterSensorFault) {
             handleSensorFault(isBurning);
@@ -2153,13 +2152,13 @@ void loop() {
                 // Combustion just started — restart the PID from the current damper
                 // position so windup from the cold period doesn't slam the servo.
                 airIntake.resumeFromCurrent();
-                logBuffer.log("Combustion detected — air intake PID resumed");
+                logBuffer.log("Combustion detected - air PID resumed");
             }
             float pv = pidProcessValue();
             static bool pvWasBad = false;
             if (isnan(pv)) {
                 // Regulated sensor missing: close the damper rather than steer blind
-                if (!pvWasBad) logBuffer.log("PID source sensor invalid — air intake closed");
+                if (!pvWasBad) logBuffer.log("PID source sensor invalid - air closed");
                 airIntake.setPosition(0);
             } else {
                 if (pvWasBad) { airIntake.resumeFromCurrent(); logBuffer.log("PID source sensor recovered"); }
@@ -2168,7 +2167,7 @@ void loop() {
             pvWasBad = isnan(pv);
         } else {
             if (prevBurning) {
-                logBuffer.log("Combustion lost — air intake closed");
+                logBuffer.log("Combustion lost - air closed");
             }
             airIntake.setPosition(0);   // no combustion → close damper
         }
@@ -2192,7 +2191,7 @@ void loop() {
         if (airIntake.takeTuneResult(kp, ki, kd)) {
             systemSettings.pidKp = kp; systemSettings.pidKi = ki; systemSettings.pidKd = kd;
             systemSettings.save();
-            logBuffer.log("PID auto-tune finished: Kp=" + String(kp, 3) + " Ki=" + String(ki, 4) + " Kd=" + String(kd, 3) + " (saved)");
+            logBuffer.log("Autotune done Kp=" + String(kp, 3) + " Ki=" + String(ki, 4) + " Kd=" + String(kd, 3));
         }
     }
 

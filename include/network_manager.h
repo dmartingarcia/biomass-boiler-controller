@@ -67,6 +67,8 @@ public:
         homeAssistant = homeAssistantPtr;
 
         WiFi.hostname(HOSTNAME);
+        WiFi.setSleep(false);   // modem sleep makes some routers drop/ignore the board after hours
+        lastNetOkMs = millis();
 
         if (!loadConfig(currentConfig)) {
             // No config file — migrate from compile-time defaults if present
@@ -111,6 +113,8 @@ public:
                 scanState = SCAN_IDLE;
             }
         }
+
+        netWatchdog(currentMillis);
 
         if (currentMillis - lastWifiCheckTime >= WIFI_RECONNECT_INTERVAL) {
             lastWifiCheckTime = currentMillis;
@@ -264,6 +268,28 @@ public:
     }
 
 private:
+    // Network watchdog: the loop() watchdog can't see a dead WiFi/TCP stack (relays keep
+    // working). If the network stays broken for NET_WDT_MS, reboot — the board comes back in
+    // automatic mode and the reset shows up in the boot history.
+    //   ok = WiFi connected AND (MQTT up, or MQTT never worked since boot → likely misconfigured,
+    //   don't reboot-loop over it)
+    void netWatchdog(unsigned long now) {
+        if (homeAssistant && homeAssistant->isMqttConnected()) mqttEverUp = true;
+
+        bool wifiOk = (wifiState == WIFI_CONNECTED) && (WiFi.status() == WL_CONNECTED);
+        bool mqttOk = !homeAssistant || !mqttEverUp || homeAssistant->isMqttConnected();
+        bool setupInProgress = (wifiState == WIFI_AP_MODE) &&
+                               (strlen(currentConfig.ssid) == 0 || WiFi.softAPgetStationNum() > 0);
+
+        if ((wifiOk && mqttOk) || setupInProgress) { lastNetOkMs = now; return; }
+
+        if (now - lastNetOkMs >= NET_WDT_MS) {
+            Serial.println("[NET-WDT] network down too long — restarting");
+            delay(100);
+            ESP.restart();
+        }
+    }
+
     void checkWifiStateChanges(unsigned long /*currentMillis*/) {
         bool physically = (WiFi.status() == WL_CONNECTED);
 
@@ -365,6 +391,8 @@ private:
     int           connectionAttempt;
     unsigned long lastWifiCheckTime;
     bool          wifiWasConnected;
+    unsigned long lastNetOkMs = 0;
+    bool          mqttEverUp  = false;
 
     WifiConfig currentConfig;
 
@@ -376,6 +404,7 @@ private:
     HomeAssistant* homeAssistant;
 
     static const int MAX_WIFI_ATTEMPTS = 10;
+    static const unsigned long NET_WDT_MS = 10UL * 60UL * 1000UL;
 };
 
 #endif // NETWORK_MANAGER_H
