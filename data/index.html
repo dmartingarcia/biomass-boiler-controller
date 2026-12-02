@@ -775,7 +775,7 @@ function mergeTier(oldPart, d, k) {
     const n = series[Object.keys(series)[0]].length;
     return { channels: d.channels, [k]: Object.assign({}, t, { series, n, full: true }) };
 }
-// min / mean / max of the last 60 s (from the 1 s tier) shown under each temperature tile
+// min / mean / max of the last 60 s (from the ultra tier) shown under each temperature tile
 const MINUTE_TILES = { 'h-supply': 'boiler_supply', 'h-burn': 'burning',
     't-boiler-supply': 'boiler_supply', 't-boiler-return': 'boiler_return', 't-boiler-iron': 'boiler_iron',
     't-floor-supply': 'floor_supply', 't-floor-return': 'floor_return', 't-mix-supply': 'mix_supply',
@@ -1593,7 +1593,7 @@ pollStatus(); setInterval(pollStatus, 2000);
 setInterval(() => { updateDallas(); updateLogs(); }, 2000);
 setInterval(updateMqttStatus, 5000);
 setInterval(() => { if (!document.hidden) loadHistory(); }, 60000);
-setInterval(() => { if (!document.hidden && HIST && !chartIdle()) loadHistory(['ultra']); }, 5000);
+setInterval(() => { if (!document.hidden && HIST && !chartIdle()) loadHistory(['ultra']); }, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollStatus(true); loadHistory(); } });
 loadDisplayStatus();
 let startPage = 'dashboard';

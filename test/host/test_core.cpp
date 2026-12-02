@@ -47,11 +47,11 @@ static void test_history() {
     }
     Capture u, f, m, c;
     h.writeTierJson(u, "ultra"); h.writeTierJson(f, "fine"); h.writeTierJson(m, "mid"); h.writeTierJson(c, "coarse");
-    CHECK(u.s.find("\"ultra\":{\"step\":1,\"age\":0,\"n\":300") != std::string::npos, "ultra: 300 samples every 1 s (5 min)");
-    CHECK(u.s.find("\"boiler_supply\":[4701,4702") != std::string::npos, "ultra keeps only the newest 300");
-    CHECK(f.s.find("\"fine\":{\"step\":10,\"age\":0,\"n\":360") != std::string::npos, "fine: 360 samples every 10 s (1 h)");
-    CHECK(f.s.find("\"boiler_supply\":[1405,1415,1425") != std::string::npos, "fine = mean of 10 ultra samples");
-    CHECK(m.s.find("\"mid\":{\"step\":60,\"age\":20,\"n\":83") != std::string::npos, "mid: one sample per minute (mean of 6 fine)");
+    CHECK(u.s.find("\"ultra\":{\"step\":3,\"age\":2,\"n\":100") != std::string::npos, "ultra: 100 samples every 3 s (5 min, mean of 3 raw)");
+    CHECK(u.s.find("\"boiler_supply\":[4700,4703") != std::string::npos, "ultra keeps only the newest 100");
+    CHECK(f.s.find("\"fine\":{\"step\":15,\"age\":5,\"n\":240") != std::string::npos, "fine: 240 samples every 15 s (1 h)");
+    CHECK(f.s.find("\"boiler_supply\":[1403,1418,1433") != std::string::npos, "fine = mean of 5 ultra samples");
+    CHECK(m.s.find("\"mid\":{\"step\":60,\"age\":20,\"n\":83") != std::string::npos, "mid: one sample per minute (mean of 4 fine)");
     CHECK(m.s.find("\"boiler_supply\":[30,90,150") != std::string::npos, "mid values are the mean of the right fine samples");
     CHECK(c.s.find("\"coarse\":{\"step\":300,\"age\":200,\"n\":16") != std::string::npos, "coarse: one sample per 5 min (mean of 5 mid)");
     CHECK(c.s.find("\"boiler_supply\":[150,450,750") != std::string::npos, "coarse values are the mean of the right mid samples");
@@ -59,24 +59,24 @@ static void test_history() {
 
     // delta: only the samples after `since`; full when since is too old or from the future
     Capture d1, d2, d3;
-    h.writeTierJson(d1, "ultra", 4997);       // newest seq is 5000 -> 3 new samples
-    CHECK(d1.s.find("\"n\":3,") != std::string::npos && d1.s.find("\"seq\":5000") != std::string::npos && d1.s.find("\"full\":false") != std::string::npos, "delta: 3 new samples, not full");
-    CHECK(d1.s.find("\"boiler_supply\":[4998,4999,5000]") != std::string::npos, "delta carries exactly the newest samples");
+    h.writeTierJson(d1, "ultra", 1663);       // newest seq is 1666 -> 3 new samples
+    CHECK(d1.s.find("\"n\":3,") != std::string::npos && d1.s.find("\"seq\":1666") != std::string::npos && d1.s.find("\"full\":false") != std::string::npos, "delta: 3 new samples, not full");
+    CHECK(d1.s.find("\"boiler_supply\":[4991,4994,4997]") != std::string::npos, "delta carries exactly the newest samples");
     h.writeTierJson(d2, "ultra", 100);        // older than the ring holds
-    CHECK(d2.s.find("\"n\":300,") != std::string::npos && d2.s.find("\"full\":true") != std::string::npos, "stale since -> full ring");
+    CHECK(d2.s.find("\"n\":100,") != std::string::npos && d2.s.find("\"full\":true") != std::string::npos, "stale since -> full ring");
     h.writeTierJson(d3, "ultra", 9999);       // from the future (board rebooted)
     CHECK(d3.s.find("\"full\":true") != std::string::npos, "since > seq -> full ring");
 
     // invalid readings are skipped when averaging
     TemperatureHistory g; g.begin();
-    for (int i = 1; i <= 10; i++) { for (int k = 0; k < HISTORY_CHANNELS; k++) t[k] = 100; t[1] = (i == 3) ? HISTORY_INVALID : 500; fakeMs += 1000; g.record(t, 0, 0); }
+    for (int i = 1; i <= 15; i++) { for (int k = 0; k < HISTORY_CHANNELS; k++) t[k] = 100; t[1] = (i == 3) ? HISTORY_INVALID : 500; fakeMs += 1000; g.record(t, 0, 0); }
     Capture gc; g.writeTierJson(gc, "fine");
     CHECK(gc.s.find("\"boiler_return\":[500]") != std::string::npos, "invalid samples are ignored when averaging");
     CHECK(TemperatureHistory::encode(NAN, true) == HISTORY_INVALID, "NaN is stored as invalid");
 
     // worst-case JSON (4-digit and negative temperatures, all flags) must fit the static buffer
     TemperatureHistory w; w.begin();
-    for (int i = 0; i < 10 * 6 * 5 * 288 + 100; i++) {
+    for (int i = 0; i < HISTORY_RAW_PER_T0 * HISTORY_EVERY_0 * HISTORY_EVERY_1 * HISTORY_EVERY_2 * HISTORY_COUNT_3 + 100; i++) {
         for (int k = 0; k < HISTORY_CHANNELS; k++) t[k] = (k & 1) ? -1234 : 1234;
         fakeMs += 1000; w.record(t, 100, 31);
     }

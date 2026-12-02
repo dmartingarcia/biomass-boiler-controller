@@ -95,21 +95,24 @@
 #define DEFAULT_STATIC_DNS             "192.168.0.1"
 
 // Temperature history: four RAM ring buffers (lost on reboot), see history.h.
-//   ultra  : 1 sample / 1 s,   last 5 min   (300 samples)
-//   fine   : 1 sample / 10 s,  last 1 h     (360 samples, mean of 10 ultra)
-//   mid    : 1 sample / 1 min, last 6 h     (360 samples, mean of 6 fine)
+// loop() records a raw sample every HISTORY_SAMPLE_INTERVAL_MS (1 s); it is not stored itself,
+// tier 0 keeps the mean of HISTORY_RAW_PER_T0 raw samples.
+//   ultra  : 1 sample / 3 s,   last 5 min   (100 samples, mean of 3 raw 1 s samples)
+//   fine   : 1 sample / 15 s,  last 1 h     (240 samples, mean of 5 ultra)
+//   mid    : 1 sample / 1 min, last 6 h     (360 samples, mean of 4 fine)
 //   coarse : 1 sample / 5 min, last 24 h    (288 samples, mean of 5 mid)
-// Each sample is 20 bytes, so all four together use ~26 KB of RAM. NOTE: static RAM on the
-// ESP32-S2 is capped at ~121 KB by the linker (the rest is heap); with the JSON buffer below
-// the firmware uses ~109 KB, so growing these needs heap allocation, not bigger static arrays.
+// Each sample is 20 bytes, so all four together use ~20 KB of RAM. NOTE: static RAM on the
+// ESP32-S2 is capped at ~121 KB by the linker (the rest is heap), so growing these needs
+// heap allocation, not bigger static arrays.
 #define HISTORY_SAMPLE_INTERVAL_MS     1000UL
+#define HISTORY_RAW_PER_T0             3       // raw samples averaged into one tier-0 sample
 #define HISTORY_TIERS                  4
-#define HISTORY_COUNT_0                300
-#define HISTORY_COUNT_1                360
+#define HISTORY_COUNT_0                100
+#define HISTORY_COUNT_1                240
 #define HISTORY_COUNT_2                360
 #define HISTORY_COUNT_3                288
-#define HISTORY_EVERY_0                10      // tier-0 samples per tier-1 sample
-#define HISTORY_EVERY_1                6       // tier-1 samples per tier-2 sample
+#define HISTORY_EVERY_0                5       // tier-0 samples per tier-1 sample
+#define HISTORY_EVERY_1                4       // tier-1 samples per tier-2 sample
 #define HISTORY_EVERY_2                5       // tier-2 samples per tier-3 sample
 // Static buffer the /api/history JSON is rendered into (one tier per request; the
 // largest tier, 360 samples, needs ~20.5 KB in the worst case)

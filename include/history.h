@@ -11,7 +11,7 @@
 // fixed-size ring buffer; nothing is "moved" between them — every tier receives the mean
 // of the previous (finer) one as samples arrive, and old samples are simply overwritten:
 //
-//   ultra  — one sample every HISTORY_SAMPLE_INTERVAL_MS (1 s)
+//   ultra  — mean of HISTORY_RAW_PER_T0 raw samples (raw = one per HISTORY_SAMPLE_INTERVAL_MS)
 //   fine   — mean of HISTORY_EVERY_0 ultra samples
 //   mid    — mean of HISTORY_EVERY_1 fine samples
 //   coarse — mean of HISTORY_EVERY_2 mid samples
@@ -42,7 +42,8 @@ public:
     TemperatureHistory() {
         static const int caps[HISTORY_TIERS]  = { HISTORY_COUNT_0, HISTORY_COUNT_1, HISTORY_COUNT_2, HISTORY_COUNT_3 };
         HistorySample* bufs[HISTORY_TIERS]    = { buf0, buf1, buf2, buf3 };
-        unsigned long step = HISTORY_SAMPLE_INTERVAL_MS / 1000UL;
+        raw = { rawBuf, HISTORY_RAW_PER_T0, 0, 0, 0, 0, 0 };
+        unsigned long step = HISTORY_SAMPLE_INTERVAL_MS / 1000UL * HISTORY_RAW_PER_T0;
         for (int i = 0; i < HISTORY_TIERS; i++) {
             tiers[i] = { bufs[i], caps[i], 0, 0, 0, step, 0 };
             if (i < HISTORY_TIERS - 1) step *= every(i);
@@ -74,7 +75,11 @@ public:
         memcpy(s.t, temps, sizeof(s.t));
         s.air   = air;
         s.flags = flags;
-        push(tiers[0], s);
+        // raw 1 s samples only live in a tiny ring; tier 0 gets the mean of every N of them
+        push(raw, s);
+        if (++rawSince < HISTORY_RAW_PER_T0 || raw.count < HISTORY_RAW_PER_T0) { xSemaphoreGive(lock); return; }
+        rawSince = 0;
+        push(tiers[0], averageLast(raw, HISTORY_RAW_PER_T0));
 
         // cascade: every N samples of tier i, tier i+1 gets their mean
         for (int i = 0; i < HISTORY_TIERS - 1; i++) {
@@ -206,6 +211,9 @@ private:
     HistorySample buf2[HISTORY_COUNT_2];
     HistorySample buf3[HISTORY_COUNT_3];
     Ring tiers[HISTORY_TIERS];
+    HistorySample rawBuf[HISTORY_RAW_PER_T0];
+    Ring raw;
+    int rawSince = 0;
     int since[HISTORY_TIERS - 1] = { 0, 0, 0 };
     SemaphoreHandle_t lock = nullptr;
 };
