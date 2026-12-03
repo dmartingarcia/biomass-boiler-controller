@@ -81,9 +81,33 @@ static void test_history() {
         fakeMs += 1000; w.record(t, 100, 31);
     }
     size_t worst = 0;
-    for (const char* name : { "ultra", "fine", "mid", "coarse" }) { Capture cp; w.writeTierJson(cp, name); if (cp.s.size() > worst) worst = cp.s.size(); }
-    printf("        (largest tier JSON: %zu bytes, buffer %d)\n", worst, HISTORY_JSON_BUFFER);
-    CHECK(worst < (size_t)HISTORY_JSON_BUFFER, "largest tier JSON fits HISTORY_JSON_BUFFER");
+    for (const char* name : { "ultra", "fine", "mid", "coarse" }) { Capture cp; w.writeTierJson(cp, name, -1, HISTORY_MAX_CHUNK); if (cp.s.size() > worst) worst = cp.s.size(); }
+    printf("        (largest chunk JSON: %zu bytes, buffer %d)\n", worst, HISTORY_JSON_BUFFER);
+    CHECK(worst < (size_t)HISTORY_JSON_BUFFER, "largest chunk JSON fits HISTORY_JSON_BUFFER");
+
+    // chunked reads: walking a tier with since = last seq returns every sample exactly once, in order
+    {
+        const int MAXN = 30;
+        long since = -1; int total = 0; int chunks = 0; bool more = true; std::string all;
+        while (more && chunks < 100) {
+            Capture ck; h.writeTierJson(ck, "fine", since, MAXN);
+            size_t p = ck.s.find("\"n\":"); int n = atoi(ck.s.c_str() + p + 4);
+            size_t q = ck.s.find("\"seq\":"); since = atol(ck.s.c_str() + q + 6);
+            more = ck.s.find("\"more\":true") != std::string::npos;
+            CHECK(n <= MAXN, "chunk never exceeds max");
+            CHECK(chunks == 0 ? ck.s.find("\"full\":true") != std::string::npos : ck.s.find("\"full\":false") != std::string::npos, "only the first chunk is full");
+            total += n; chunks++;
+        }
+        CHECK(total == 240 && chunks == 8, "fine walked in 8 chunks of 30 = 240 samples");
+        CHECK(since == 333, "last chunk ends at the newest seq");
+        Capture last; h.writeTierJson(last, "fine", 333, MAXN);
+        CHECK(last.s.find("\"n\":0,") != std::string::npos && last.s.find("\"more\":false") != std::string::npos, "nothing new after the newest seq");
+        Capture c1; h.writeTierJson(c1, "fine", -1, 30);   // oldest 30 of the ring: j=94..123
+        CHECK(c1.s.find("\"boiler_supply\":[1403,1418") != std::string::npos, "first chunk starts at the oldest sample");
+        Capture fu; h.writeTierJson(fu, "fine");           // same instant, whole tier: age of the newest sample
+        long ageNewest = atol(fu.s.c_str() + fu.s.find("\"age\":") + 6);
+        CHECK(c1.s.find("\"age\":" + std::to_string(ageNewest + (333 - 123) * 15) + ",") != std::string::npos, "chunk age = age of its LAST sample");
+    }
 }
 
 static void test_relay_config() {

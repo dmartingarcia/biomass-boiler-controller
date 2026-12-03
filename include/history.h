@@ -95,7 +95,7 @@ public:
     // Temperatures are tenths of °C (null = invalid); "air" is %, "flags" a bitmask;
     // step = seconds between samples, age = seconds since the tier's newest sample.
     // One tier per request keeps each response small (the caller renders into a fixed buffer).
-    bool writeTierJson(Print& out, const char* tier, long since = -1) {
+    bool writeTierJson(Print& out, const char* tier, long since = -1, int maxN = 0x7fffffff) {
         const Ring* r = nullptr;
         for (int i = 0; i < HISTORY_TIERS; i++) if (strcmp(tier, tierName(i)) == 0) r = &tiers[i];
         if (!r || !lock || xSemaphoreTake(lock, pdMS_TO_TICKS(500)) != pdTRUE) return false;
@@ -106,7 +106,7 @@ public:
             out.print('"'); out.print(channelName(c)); out.print('"');
         }
         out.print("],");
-        writeTier(out, tier, *r, now, since);
+        writeTier(out, tier, *r, now, since, maxN);
         out.print('}');
         xSemaphoreGive(lock);
         return true;
@@ -154,22 +154,30 @@ private:
         return out;
     }
 
-    static void writeTier(Print& out, const char* name, const Ring& r, unsigned long now, long since) {
+    static void writeTier(Print& out, const char* name, const Ring& r, unsigned long now, long since, int maxN) {
         // Delta: with since = the newest seq the caller already has, send only the samples
         // after it. If that is older than what the ring still holds (or newer than seq, e.g.
-        // after a reboot) send everything and flag it "full" so the caller replaces its copy.
+        // after a reboot) start from the oldest sample and flag it "full" so the caller replaces
+        // its copy. At most maxN samples are sent per call: "seq" is the seq of the LAST sample
+        // sent, "age" its age, and "more" tells the caller to ask again with since = seq.
         bool full = since < 0 || (uint32_t)since > r.seq || r.seq - (uint32_t)since > (uint32_t)r.count;
-        int m = full ? r.count : (int)(r.seq - (uint32_t)since);
+        uint32_t startSeq = full ? r.seq - (uint32_t)r.count : (uint32_t)since;
+        int avail = (int)(r.seq - startSeq);
+        int m = avail < maxN ? avail : maxN;
+        uint32_t endSeq = startSeq + (uint32_t)m;
+        unsigned long skipped = r.seq - endSeq;
         out.print('"'); out.print(name); out.print("\":{\"step\":");
         out.print(r.stepSec);
         out.print(",\"age\":");
-        out.print(r.count ? (now - r.lastMs) / 1000UL : 0UL);
+        out.print(r.count ? (now - r.lastMs) / 1000UL + skipped * r.stepSec : 0UL);
         out.print(",\"n\":");
         out.print(m);
         out.print(",\"cap\":");
         out.print(r.cap);
         out.print(",\"seq\":");
-        out.print((unsigned long)r.seq);
+        out.print((unsigned long)endSeq);
+        out.print(",\"more\":");
+        out.print(skipped ? "true" : "false");
         out.print(",\"full\":");
         out.print(full ? "true" : "false");
         out.print(",\"series\":{");
@@ -181,7 +189,7 @@ private:
             out.print(c < HISTORY_CHANNELS ? channelName(c) : (c == HISTORY_CHANNELS ? "air" : "flags"));
             out.print("\":[");
             for (int i = 0; i < m; i++) {
-                const HistorySample& s = r.buf[(r.head - m + i + r.cap) % r.cap];
+                const HistorySample& s = r.buf[(r.head - 1 - (int)(skipped + (unsigned long)(m - 1 - i)) + 2 * r.cap) % r.cap];
                 if (i) out.print(',');
                 if (c < HISTORY_CHANNELS) {
                     if (s.t[c] == HISTORY_INVALID) out.print("null");

@@ -1859,7 +1859,9 @@ void setup() {
         }
         HistoryBuffer out(historyJson, sizeof(historyJson));
         long since = request->hasParam("since") ? request->getParam("since")->value().toInt() : -1;
-        if (!history.writeTierJson(out, tier, since) || out.overflow()) {
+        int maxN = request->hasParam("max") ? request->getParam("max")->value().toInt() : HISTORY_MAX_CHUNK;
+        maxN = constrain(maxN, 1, HISTORY_MAX_CHUNK);
+        if (!history.writeTierJson(out, tier, since, maxN) || out.overflow()) {
             request->send(out.overflow() ? 500 : 400, "application/json", "{\"error\":\"history unavailable\"}");
             return;
         }

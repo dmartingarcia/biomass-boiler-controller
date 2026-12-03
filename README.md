@@ -63,7 +63,7 @@ test/host/run.sh
 | Método y ruta | Qué hace |
 |---|---|
 | `GET /api/status` | estado completo (temperaturas, relés, modo, PID, alarmas, motivo de reinicio) |
-| `GET /api/history?tier=ultra\|fine\|coarse` | un nivel del histórico en formato columnar |
+| `GET /api/history?tier=ultra\|fine\|mid\|coarse&since=SEQ&max=N` | un nivel del histórico en formato columnar, por trozos (máx. 80 muestras): repetir con `since` = `seq` recibido mientras `more` sea `true` |
 | `POST /api/manual` `{active}` | activa/desactiva el modo manual |
 | `POST /api/manual/actuators` | relés y servo (solo en manual) |
 | `POST /api/selftest` · `GET /api/selftest` | lanza / consulta el autotest (solo en manual) |

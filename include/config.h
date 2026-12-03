@@ -114,9 +114,11 @@
 #define HISTORY_EVERY_0                5       // tier-0 samples per tier-1 sample
 #define HISTORY_EVERY_1                4       // tier-1 samples per tier-2 sample
 #define HISTORY_EVERY_2                5       // tier-2 samples per tier-3 sample
-// Static buffer the /api/history JSON is rendered into (one tier per request; the
-// largest tier, 360 samples, needs ~20.5 KB in the worst case)
-#define HISTORY_JSON_BUFFER            23000
+// /api/history sends a tier in chunks of at most HISTORY_MAX_CHUNK samples (the client keeps asking
+// "since" the last seq it got until "more" is false), so responses stay small and never need a big
+// contiguous allocation. Static buffer one chunk is rendered into: 80 samples need ~5.4 KB worst case.
+#define HISTORY_MAX_CHUNK              80
+#define HISTORY_JSON_BUFFER            6000
 
 // Sensor validity — Dallas readings at or below this value are considered errors
 #define DALLAS_MIN_VALID_TEMP          -20.0

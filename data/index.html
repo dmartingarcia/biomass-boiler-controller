@@ -791,17 +791,30 @@ function updateMinuteStats() {
     }
 }
 let historyLoading = false;
+const HIST_CHUNK = 80;   // samples per request (the ESP caps it too)
+// One tier, in chunks: ask for the samples after the ones we hold until the ESP says "more": false.
+// The first call (nothing cached) or a stale cache makes the ESP answer "full" (replaces our copy).
+async function fetchTier(k) {
+    for (let guard = 0; guard < 40; guard++) {
+        const old = histParts[k] && histParts[k][k];
+        const url = '/api/history?tier=' + k + '&max=' + HIST_CHUNK + (old && old.seq != null ? '&since=' + old.seq : '');
+        let d;
+        for (let tries = 0; ; tries++) {
+            d = await (await fetch(url)).json();
+            if (d.error === 'busy' && tries < 5) { await new Promise(r => setTimeout(r, 200)); continue; }
+            break;
+        }
+        if (d.error) return;
+        histParts[k] = mergeTier(histParts[k], d, k);
+        if (!d[k].more) return;
+    }
+}
 async function loadHistory(which) {
     if (historyLoading) return;
     historyLoading = true;
     try {
         for (const k of (which || TIERS)) {
-            try {
-                // Ask only for samples newer than the ones we hold; the ESP answers "full" when it can't do a delta
-                const old = histParts[k] && histParts[k][k];
-                const d = await (await fetch('/api/history?tier=' + k + (old && old.seq != null ? '&since=' + old.seq : ''))).json();
-                if (!d.error) histParts[k] = mergeTier(histParts[k], d, k);
-            } catch (e) {}
+            try { await fetchTier(k); } catch (e) {}
         }
         if (Object.keys(histParts).length) { HIST = buildHist(histParts); updateMinuteStats(); redrawCharts(); }
     } finally { historyLoading = false; }
